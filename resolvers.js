@@ -1,66 +1,59 @@
-import { GraphQLError } from 'graphql'
-import { randomUUID } from 'node:crypto'
-import logic from './todoLogic.cjs'
+import { getAllUsers, getUserById, addUser } from './databases/usersdb.js'
+import { getAllTodos, getTodoById, addTodo, updateTodo, deleteTodo } from './databases/todoitemsdb.js'
+import { login, refresh, logout } from './services/authServices.js'
+import { validateTodo, toCsv } from './services/todoService.js'
 
-const todos = []
-const users = []
+const requireUser = (context) => {
+    if (!context.user) throw new Error('Not authenticated')
+}
 
-function requireUser(context) {
-    if (!context.user) throw new GraphQLError('Not authenticated', { extensions: { code: 'UNAUTHENTICATED' } })
-}
-function findTodo(id) {
-    const todo = todos.find(item => item.id === id)
-    if (!todo) throw new GraphQLError('Todo not found', { extensions: { code: 'NOT_FOUND' } })
-    return todo
-}
-function checkInput(input, creating) {
-    const error = logic.validate(input, creating)
-    if (error) throw new GraphQLError(error, { extensions: { code: 'BAD_USER_INPUT' } })
-}
 export const resolvers = {
     Query: {
-        todos: (_, { state }, context) => {
+        getAllUsers: (parent, args, context) => {
             requireUser(context)
-            return logic.filterTodos(todos, state ?? undefined)
+            return getAllUsers()
         },
-        todo: (_, { id }, context) => {
+        getUserById: (_, args, context) => {
             requireUser(context)
-            return findTodo(id)
+            return getUserById(args.id)
         },
-        todosCsv: (_, { state }, context) => {
+        todos: (_, args, context) => {
             requireUser(context)
-            return logic.toCsv(logic.filterTodos(todos, state ?? undefined))
+            return getAllTodos(args.state)
         },
-        getAllUsers: (_, args, context) => { requireUser(context); return users },
-        getUserById: (_, { id }, context) => { requireUser(context); return users.find(user => user.id === id) || null }
+        todo: async (_, args, context) => {
+            requireUser(context)
+            const item = await getTodoById(args.id)
+            if (!item) throw new Error('Todo not found')
+            return item
+        },
+        todosCsv: async (_, args, context) => {
+            requireUser(context)
+            return toCsv(await getAllTodos(args.state))
+        }
     },
     Mutation: {
-        login: (_, args, context) => context.runAuth('login', args),
-        refresh: (_, args, context) => context.runAuth('refresh'),
-        logout: (_, args, context) => context.runAuth('logout'),
-        addTodo: (_, { input }, context) => {
+        login: (_, { username, password }, context) => login(username, password, context.req, context.res),
+        refresh: (_, args, context) => refresh(context.req, context.res),
+        logout: (_, args, context) => logout(context.req, context.res),
+        addUser: (_, args, context) => {
             requireUser(context)
-            checkInput(input, true)
-            const todo = logic.makeTodo(input)
-            todos.push(todo)
-            return todo
+            return addUser(args)
         },
-        updateTodo: (_, { id, input }, context) => {
+        addTodo: (_, args, context) => {
             requireUser(context)
-            checkInput(input, false)
-            return logic.updateTodo(findTodo(id), input)
+            return addTodo(validateTodo(args.input, true))
         },
-        deleteTodo: (_, { id }, context) => {
+        updateTodo: async (_, args, context) => {
             requireUser(context)
-            const todo = findTodo(id)
-            todos.splice(todos.indexOf(todo), 1)
+            const item = await updateTodo(args.id, validateTodo(args.input, false))
+            if (!item) throw new Error('Todo not found')
+            return item
+        },
+        deleteTodo: async (_, args, context) => {
+            requireUser(context)
+            if (!await deleteTodo(args.id)) throw new Error('Todo not found')
             return true
-        },
-        addUser: (_, { name }, context) => {
-            requireUser(context)
-            const user = { id: randomUUID(), name }
-            users.push(user)
-            return user
         }
     }
 }

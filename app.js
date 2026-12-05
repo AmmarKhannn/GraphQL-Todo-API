@@ -1,46 +1,61 @@
 import './config.js'
-import express from 'express'
 import { ApolloServer } from '@apollo/server'
-import { expressMiddleware } from '@as-integrations/express5'
 import { GraphQLError } from 'graphql'
+import { startStandaloneServer } from '@apollo/server/standalone'
 import { typeDefs } from './typedefs.js'
 import { resolvers } from './resolvers.js'
-import security from './auth.cjs'
+import { pool } from './databases/mariadb.js'
+import { verifyToken } from './services/tokenService.js'
+import { rateLimiter } from './services/rateLimiterService.js'
 
-const { createAuth, verify, rateLimit } = security
-const username = process.env.TODO_USERNAME
-const auth = createAuth({ username, password: process.env.TODO_PASSWORD,
-    accessSecret: process.env.JWT_ACCESS_SECRET, refreshSecret: process.env.JWT_REFRESH_SECRET,
-    secureCookies: process.env.NODE_ENV === 'production' })
-const server = new ApolloServer({ typeDefs, resolvers, introspection: true, csrfPrevention: true })
-await server.start()
-const app = express()
-app.disable('x-powered-by')
-app.use('/graphql', rateLimit(120, 60000), express.json({ limit: '16kb' }), expressMiddleware(server, {
+const server = new ApolloServer({
+    typeDefs,
+    resolvers,
+})
+
+const { url } = await startStandaloneServer(server, {
     context: async ({ req, res }) => {
-        const token = /^Bearer ([^ ]+)$/i.exec(req.headers.authorization || '')?.[1]
-        const claims = verify(process.env.JWT_ACCESS_SECRET, token, 'access')
-        return {
-            user: claims?.sub === username ? username : null,
-            runAuth: (action, args) => {
-                // Reuse the REST authentication functions without sending a REST response.
-                let status = 200
-                let result
-                const response = {
-                    status(code) { status = code; return this },
-                    cookie(...values) { res.cookie(...values); return this },
-                    clearCookie(...values) { res.clearCookie(...values); return this },
-                    set(...values) { res.set(...values); return this },
-                    json(value) { result = value; return this },
-                    end() { return this }
-                }
-                auth[action]({ ...req, headers: req.headers, body: args }, response)
-                if (status >= 400) throw new GraphQLError(result.error, { extensions: { code: status === 401 ? 'UNAUTHENTICATED' : 'BAD_USER_INPUT' } })
-                if (action === 'logout') return true
-                return { username, access_token: result.accessToken, token_type: result.tokenType, expires_in: '15m' }
-            }
+
+        const rateLimit = rateLimiter(req)
+        res.setHeader('RateLimit-Limit', rateLimit.limit)
+        res.setHeader('RateLimit-Remaining', rateLimit.remaining)
+        res.setHeader('RateLimit-Reset', rateLimit.reset + 's')
+        if (rateLimit.exceeded) {
+            throw new GraphQLError('Too many requests. Please try again later.', {
+                extensions: { code: 'TOO_MANY_REQUESTS', http: { status: 429 } }
+            })
         }
+
+        const authHeader = req.headers.authorization
+        const user = authHeader ? await verifyToken( authHeader ) : null
+
+        return { user, req, res }
+    },
+    listen: { port: 4000 }
+})
+
+console.log(`Server ready at: ${url}`)
+
+//Gracefull shutdown
+let shuttingDown = false
+
+const shutdown = async () => {
+    if (shuttingDown) return
+    shuttingDown = true
+
+    console.log('Shutting down server...')
+
+    try {
+        await server.stop()
+        await pool.end()
+
+        console.log('Server and database connections closed.')
+        process.exit(0)
+    } catch (error) {
+        console.error('Shutdown error:', error)
+        process.exit(1)
     }
-}))
-app.get('/', (_, res) => res.redirect('/graphql'))
-app.listen(4000, () => console.log('GraphQL: http://localhost:4000/graphql'))
+}
+
+process.on('SIGINT', shutdown)
+process.on('SIGTERM', shutdown)

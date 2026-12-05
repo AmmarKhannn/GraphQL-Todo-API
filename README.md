@@ -1,22 +1,25 @@
 # GraphQL Todo API
 
-This is the Moodle GraphQL server adapted to use the todo operations from my earlier REST API. It supports adding, listing, finding, updating and deleting todos, filtering by state and CSV output. Login, refresh and logout are also included.
+This project uses the Apollo Server 5 example from the lesson. I added the todo operations from the REST API to the GraphQL server. The todos are stored in the `todoitems` table in the MariaDB RestAPI database.
 
-## Start the server
+## Run the project
 
-Use Node.js 20 or newer. Copy `.env.example` to `.env`. Set a password and two different random JWT secrets. Run this command twice to generate the secrets:
-
-```sh
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
-
-Then run:
+Use Node.js 20 or newer. The `.env` file uses the course database configuration. Keep the repository private and give the teachers access, because this file contains credentials. Do not share it publicly.
 
 ```sh
 npm install
+npm test
 npm start
 ```
 
-Open http://localhost:4000/graphql to try the queries and view the schema. See [GRAPHQL.md](GRAPHQL.md) for examples and authentication instructions. Use `npm test` to run the tests after installing dependencies.
+Open http://localhost:4000/ in a browser to use Apollo Sandbox. Log in using an account from the course `auth` table. Send the returned access token in the `Authorization: Bearer TOKEN` header. See [GRAPHQL.md](GRAPHQL.md) for all operations and examples.
 
-The todos, example users, refresh sessions and rate limits use memory, so they reset when the server restarts. The login uses one account configured in `.env`, instead of the Moodle MariaDB database. Do not upload `.env` to GitHub. For deployment use HTTPS and `NODE_ENV=production`.
+## Files
+
+- `app.js` starts the server and checks tokens and request limits.
+- `typedefs.js` defines the GraphQL queries, mutations and types.
+- `resolvers.js` connects the GraphQL operations to functions.
+- `databases/` contains the MariaDB connection and SQL queries.
+- `services/` contains login, token, rate limiting and todo functions.
+
+The tests check input validation and CSV formatting. Testing live database queries requires access to the course database. The shared database should only be tested using your own temporary todo items. Refresh sessions and rate limits reset when the server restarts.

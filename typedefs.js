@@ -14,7 +14,7 @@ export const typeDefs = `
     type Todo {
         id: ID!
         title: String!
-        description: String!
+        description: String
         state: TodoState!
         dueDate: String
         createdAt: String!
